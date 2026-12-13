@@ -359,6 +359,12 @@ public:
 	[[nodiscard]] const style::SettingsButton &st() const;
 	[[nodiscard]] int fullTextWidth() const;
 
+	// Height of the (possibly wrapped) title text, in the same units
+	// that resizeGetHeight() uses. Lets callers place extra widgets
+	// (e.g. a subtitle label) right below the title instead of guessing
+	// a fixed offset that breaks as soon as the title wraps to 2 lines.
+	[[nodiscard]] int titleTextHeight(int outerw) const;
+
 	void finishAnimating();
 
 protected:

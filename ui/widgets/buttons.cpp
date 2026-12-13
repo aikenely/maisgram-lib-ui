@@ -1590,6 +1590,18 @@ QRect SettingsButton::maybeToggleRect() const {
 	return _toggle ? toggleRect() : QRect(0, 0, 0, 0);
 }
 
+int SettingsButton::titleTextHeight(int outerw) const {
+	const auto available = textAvailableWidth(outerw);
+	if (available <= 0 || _text.isEmpty()) {
+		return _st.height;
+	}
+	return _text.countDimensions(Text::SimpleGeometry(
+		available,
+		_allowTextLines,
+		0,
+		false)).height;
+}
+
 int SettingsButton::resizeGetHeight(int newWidth) {
 	const auto single = _padding.top() + _st.height + _padding.bottom();
 	const auto available = textAvailableWidth(newWidth);
