@@ -23,6 +23,7 @@
 #include "ui/ui_utility.h"
 
 #include <QtGui/QtEvents>
+#include <QtWidgets/QApplication>
 #include <QtGui/QCursor>
 #include <QtGui/QPainter>
 #include <QtGui/QScreen>
@@ -1016,6 +1017,14 @@ QPoint PopupMenu::ConstrainToParentScreen(
 
 void PopupMenu::popup(const QPoint &p) {
 	if (!empty() && prepareGeometryFor(p)) {
+		// A popup that survived a theme or language switch can stay on screen
+		// behind the new one, showing the same items in the old language and
+		// colours. Close it before showing this menu.
+		if (const auto other = QApplication::activePopupWidget()) {
+			if (other != this) {
+				other->close();
+			}
+		}
 		popupPrepared();
 		return;
 	}
