@@ -98,6 +98,9 @@ struct CornersMaskRef {
 [[nodiscard]] std::array<QImage, 4> CornersMask(int radius);
 [[nodiscard]] QImage EllipseMask(QSize size, double ratio = style::DevicePixelRatio());
 
+// Drop the cached ellipse masks; they are regenerated on the next use.
+void TrimMaskCache();
+
 [[nodiscard]] std::array<QImage, 4> PrepareCorners(
 	int radius,
 	const style::color &color);

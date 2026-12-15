@@ -55,23 +55,47 @@ TG_FORCE_INLINE uint64 BlurGetColors(const uchar *p) {
 		+ ((uint64)p[3] << 48);
 }
 
+// A new requested size used to create a permanent entry. Bound the cache and
+// evict the least recently used mask so unusual sizes cannot grow it forever.
+constexpr auto kMaxEllipseMasks = 128;
+
+struct EllipseMaskEntry {
+	QImage image;
+	uint64 stamp = 0;
+};
+
+auto EllipseMasks = base::flat_map<uint64, EllipseMaskEntry>();
+auto EllipseMasksMutex = QMutex();
+auto EllipseMasksStamp = uint64(0);
+
 const QImage &EllipseMaskCached(QSize size) {
 	const auto key = (uint64(uint32(size.width())) << 32)
 		| uint64(uint32(size.height()));
 
-	static auto Masks = base::flat_map<uint64, QImage>();
-	static auto Mutex = QMutex();
-	auto lock = QMutexLocker(&Mutex);
-	const auto i = Masks.find(key);
-	if (i != end(Masks)) {
-		return i->second;
+	auto lock = QMutexLocker(&EllipseMasksMutex);
+	const auto i = EllipseMasks.find(key);
+	if (i != end(EllipseMasks)) {
+		i->second.stamp = ++EllipseMasksStamp;
+		return i->second.image;
 	}
 	lock.unlock();
 
 	auto mask = EllipseMask(size, 1.);
 
 	lock.relock();
-	return Masks.emplace(key, std::move(mask)).first->second;
+	if (EllipseMasks.size() >= kMaxEllipseMasks) {
+		auto oldest = EllipseMasks.begin();
+		for (auto it = EllipseMasks.begin(); it != EllipseMasks.end(); ++it) {
+			if (it->second.stamp < oldest->second.stamp) {
+				oldest = it;
+			}
+		}
+		EllipseMasks.erase(oldest);
+	}
+	return EllipseMasks.emplace(
+		key,
+		EllipseMaskEntry{ std::move(mask), ++EllipseMasksStamp }
+	).first->second.image;
 }
 
 std::array<QImage, 4> PrepareCornersMask(int radius) {
@@ -307,6 +331,12 @@ template <int kBits> // 4 means 16x16, 3 means 8x8
 }
 
 } // namespace
+
+void TrimMaskCache() {
+	QMutexLocker lock(&EllipseMasksMutex);
+	EllipseMasks.clear();
+	EllipseMasksStamp = 0;
+}
 
 QPixmap PixmapFast(QImage &&image) {
 	Expects(image.format() == QImage::Format_ARGB32_Premultiplied

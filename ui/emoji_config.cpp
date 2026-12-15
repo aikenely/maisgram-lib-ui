@@ -33,6 +33,10 @@ constexpr auto kUniversalSize = 72;
 constexpr auto kImagesPerRow = 32;
 constexpr auto kImageRowsPerSprite = 16;
 
+// Per-map / per-bucket cap for the single-emoji pixmap caches. They are
+// regenerated cheaply from the sprite sheets, so they can be dropped freely.
+constexpr auto kMaxEmojiPixmaps = 512;
+
 constexpr auto kSetVersion = uint32(8);
 constexpr auto kCacheVersion = uint32(10);
 constexpr auto kMaxId = uint32(1 << 8);
@@ -111,6 +115,9 @@ const QPixmap &SystemPixmap(EmojiPtr emoji, int size) {
 	const auto i = map.find(emoji->index());
 	if (i != end(map)) {
 		return i->second;
+	}
+	if (map.size() >= kMaxEmojiPixmaps) {
+		map.clear();
 	}
 	auto image = QImage(size, size, QImage::Format_ARGB32_Premultiplied);
 	image.fill(Qt::transparent);
@@ -595,6 +602,14 @@ void Clear() {
 #endif
 }
 
+void TrimCache(bool aggressive) {
+	if (aggressive) {
+		MainEmojiMap.clear();
+	}
+	OtherEmojiMap.clear();
+	SystemEmojiMap.clear();
+}
+
 void ClearIrrelevantCache() {
 	Expects(SizeNormal > 0);
 	Expects(SizeLarge > 0);
@@ -828,6 +843,9 @@ const QPixmap &SinglePixmap(EmojiPtr emoji, int fontHeight) {
 	auto i = map.find(emoji->index());
 	if (i != end(map)) {
 		return i->second;
+	}
+	if (map.size() >= kMaxEmojiPixmaps) {
+		map.clear();
 	}
 	auto image = QImage(
 		SizeNormal + st::emojiPadding * factor * 2,

@@ -88,6 +88,18 @@ public:
 		int scale,
 		bool ignoreDpr) const;
 
+	// Release the per-icon colorized image and, when aggressive, the mask
+	// and cached pixmap as well so they can be regenerated on next paint.
+	void trimCache(bool aggressive) const {
+		_colorizedImage = QImage();
+		if (aggressive) {
+			_pixmap = QPixmap();
+			_size = QSize();
+			_maskImage = QImage();
+			_pixmapColorKey = 0;
+		}
+	}
+
 	~MonoIcon() {
 	}
 
@@ -125,6 +137,11 @@ public:
 	void reset() {
 		for (const auto &part : _parts) {
 			part.reset();
+		}
+	}
+	void trimCaches(bool aggressive) const {
+		for (const auto &part : _parts) {
+			part.trimCache(aggressive);
 		}
 	}
 	bool empty() const {
@@ -397,4 +414,9 @@ void ResetIcons();
 void DestroyIcons();
 
 } // namespace internal
+
+// Evict the bounded per-(mask,color) pixmap cache and the transient
+// colorized images held by live icons. Called by the memory trimmer.
+void TrimIconCaches(bool aggressive);
+
 } // namespace style

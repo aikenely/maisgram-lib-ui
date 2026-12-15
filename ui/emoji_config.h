@@ -28,6 +28,11 @@ namespace internal {
 void Init();
 void Clear();
 
+// Release the per-emoji pixmap caches. Light trims keep the hot normal-size
+// map; aggressive trims drop all three maps. Pixmaps are regenerated from the
+// in-memory sprite sheets on the next draw.
+void TrimCache(bool aggressive);
+
 void ClearIrrelevantCache();
 
 // Thread safe, callback is called on main thread.

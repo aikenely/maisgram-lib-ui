@@ -29,7 +29,51 @@ namespace {
 base::flat_map<const IconMask*, QImage> IconMasks;
 QMutex IconMasksMutex;
 
-base::flat_map<std::pair<const IconMask*, uint32>, QPixmap> iconPixmaps;
+// One entry per (mask, color) is kept; with color overrides this map used to
+// grow without bound. Keep it small and evict the least recently used entry.
+constexpr auto kMaxIconPixmaps = 768;
+
+using IconPixmapKey = std::pair<const IconMask*, uint32>;
+
+struct IconPixmapsCache {
+	struct Entry {
+		QPixmap pixmap;
+		uint64 stamp = 0;
+	};
+
+	base::flat_map<IconPixmapKey, Entry> map;
+	uint64 nextStamp = 0;
+
+	void clear() {
+		map.clear();
+		nextStamp = 0;
+	}
+
+	template <typename Create>
+	const QPixmap &get(IconPixmapKey key, Create &&create) {
+		const auto i = map.find(key);
+		if (i != end(map)) {
+			i->second.stamp = ++nextStamp;
+			return i->second.pixmap;
+		}
+		auto pixmap = create();
+		if (map.size() >= kMaxIconPixmaps) {
+			auto oldest = map.begin();
+			for (auto it = map.begin(); it != map.end(); ++it) {
+				if (it->second.stamp < oldest->second.stamp) {
+					oldest = it;
+				}
+			}
+			map.erase(oldest);
+		}
+		return map.emplace(
+			key,
+			Entry{ std::move(pixmap), ++nextStamp }
+		).first->second.pixmap;
+	}
+};
+
+IconPixmapsCache iconPixmaps;
 base::flat_set<IconData*> iconData;
 
 [[nodiscard]] QImage CreateIconMask(
@@ -271,7 +315,9 @@ void MonoIcon::paint(
 	auto size = readGeneratedSize(_mask, Scale());
 	auto maskImage = QImage();
 	if (size.isEmpty()) {
-		maskImage = CreateIconMask(_mask, Scale());
+		// ResolveIconMask shares the single rendered mask with all other
+		// MonoIcons using it, instead of re-rendering the SVG on every paint.
+		maskImage = ResolveIconMask(_mask);
 		size = maskImage.size() / DevicePixelRatio();
 	}
 
@@ -302,7 +348,9 @@ void MonoIcon::fill(
 	auto size = readGeneratedSize(_mask, Scale());
 	auto maskImage = QImage();
 	if (size.isEmpty()) {
-		maskImage = CreateIconMask(_mask, Scale());
+		// ResolveIconMask shares the single rendered mask with all other
+		// MonoIcons using it, instead of re-rendering the SVG on every paint.
+		maskImage = ResolveIconMask(_mask);
 		size = maskImage.size() / DevicePixelRatio();
 	}
 	if (!maskImage.isNull()) {
@@ -408,15 +456,9 @@ void MonoIcon::createCachedPixmap() const {
 	if (_ownPixmap) {
 		_pixmap = QPixmap::fromImage(colorizeImage(_maskImage, _color));
 	} else {
-		const auto key = std::make_pair(_mask, colorKey);
-		auto j = iconPixmaps.find(key);
-		if (j == end(iconPixmaps)) {
-			auto image = colorizeImage(_maskImage, _color);
-			j = iconPixmaps.emplace(
-				key,
-				QPixmap::fromImage(std::move(image))).first;
-		}
-		_pixmap = j->second;
+		_pixmap = iconPixmaps.get(
+			std::make_pair(_mask, colorKey),
+			[&] { return QPixmap::fromImage(colorizeImage(_maskImage, _color)); });
 	}
 	_size = (_pixmap.size() / DevicePixelRatio()).grownBy(_padding);
 }
@@ -536,4 +578,16 @@ void DestroyIcons() {
 }
 
 } // namespace internal
+
+void TrimIconCaches(bool aggressive) {
+	internal::iconPixmaps.clear();
+	for (const auto data : internal::iconData) {
+		data->trimCaches(aggressive);
+	}
+	if (aggressive) {
+		QMutexLocker lock(&internal::IconMasksMutex);
+		internal::IconMasks.clear();
+	}
+}
+
 } // namespace style
