@@ -493,6 +493,12 @@ void BoxContent::paintEvent(QPaintEvent *e) {
 		if (style::Md3ExpressiveSurface()) {
 			const auto dark = (st::windowBg->c.lightness() < 128);
 			const auto pal = style::CurrentMd3Palette(dark);
+			if (const auto parent = parentWidget()) {
+				const auto r = qreal(std::max(st::boxRadius, style::ConvertScale(24)));
+				QPainterPath clipPath;
+				clipPath.addRoundedRect(QRectF(-pos(), QSizeF(parent->size())), r, r);
+				p.setClipPath(clipPath, Qt::IntersectClip);
+			}
 			for (const auto &rect : e->region()) {
 				p.fillRect(rect, pal.surfaceContainerLow);
 			}

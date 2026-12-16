@@ -2968,7 +2968,17 @@ void InputField::paintFlatSurrounding(
 		float64 errorDegree,
 		float64 focusedDegree) {
 	if (_st.textBg->c.alphaF() > 0.) {
-		p.fillRect(clip, _st.textBg);
+		if (style::Md3ExpressiveSurface()) {
+			const auto dark = (st::windowBg->c.lightness() < 128);
+			const auto pal = style::CurrentMd3Palette(dark);
+			const auto r = qreal(style::ConvertScale(8));
+			PainterHighQualityEnabler hq(p);
+			p.setPen(Qt::NoPen);
+			p.setBrush(pal.surfaceContainerHigh);
+			p.drawRoundedRect(QRectF(0, 0, width(), height() + r), r, r);
+		} else {
+			p.fillRect(clip, _st.textBg);
+		}
 	}
 	if (_st.border) {
 		p.fillRect(0, height() - _st.border, width(), _st.border, _st.borderFg);
