@@ -13,11 +13,76 @@
 #include "styles/style_basic.h"
 
 #include <QtGui/QPaintEngine>
+#include <QtGui/QGuiApplication>
+#include <QtGui/QWindow>
+#include <QtCore/QDateTime>
+#include <QtCore/QTimer>
+#include <QtGui/QPainterPath>
+#include <algorithm>
+#include <cmath>
 
 namespace Ui::Text {
 namespace {
 
 constexpr auto kQuoteHeaderTextLarge = 25;
+
+struct MargyFmtSpec {
+	int kind = -1; // 0=Size, 1=Dim, 2=Rainbow, 3=Button, 5=Outline
+	int value = 0;
+};
+
+[[nodiscard]] MargyFmtSpec ParseMargyUrl(const QString &url) {
+	if (url.startsWith(u"margyfmt://"_q)) {
+		const auto rest = url.mid(11);
+		int k = -1, v = 0;
+		const auto kPos = rest.indexOf(u"k="_q);
+		const auto vPos = rest.indexOf(u"&v="_q);
+		if (kPos == 0 && vPos > 2) {
+			k = rest.mid(2, vPos - 2).toInt();
+			v = rest.mid(vPos + 3).toInt();
+		}
+		return { k, v };
+	}
+	if (url.startsWith(u"margybtn://"_q)) {
+		const auto rest = url.mid(11);
+		int v = 0;
+		const auto vPos = rest.indexOf(u"v="_q);
+		const auto uPos = rest.indexOf(u"&u="_q);
+		if (vPos == 0 && uPos > 2) {
+			v = rest.mid(2, uPos - 2).toInt();
+		}
+		return { 3, v };
+	}
+	return {};
+}
+
+[[nodiscard]] QColor MargyButtonColor(int value) {
+	static constexpr QRgb kColors[] = {
+		0xFF4E9CF5, 0xFF34C759, 0xFFF0932B, 0xFFE74C3C, 0xFF9B59B6,
+		0xFF16A085, 0xFFE84393, 0xFF7F8C8D, 0xFF2C3E50, 0xFFD4AC0D,
+		0xFF00B8D9, 0xFF6C5CE7, 0xFF8DD1B0, 0xFFB7A8E0,
+	};
+	const auto idx = std::clamp(value, 0, int(std::size(kColors)) - 1);
+	return QColor::fromRgba(kColors[idx]);
+}
+
+void PokeMargyRainbowRepaint() {
+	static auto *timer = [] {
+		auto *t = new QTimer(qApp);
+		t->setSingleShot(true);
+		QObject::connect(t, &QTimer::timeout, [] {
+			for (auto *w : QGuiApplication::topLevelWindows()) {
+				if (w && w->isVisible()) {
+					w->requestUpdate();
+				}
+			}
+		});
+		return t;
+	}();
+	if (!timer->isActive()) {
+		timer->start(50);
+	}
+}
 
 const ClickHandlerPtr &CustomEmojiMismatchLink() {
 	static const ClickHandlerPtr result
@@ -1387,7 +1452,59 @@ bool Renderer::drawLine(uint16 lineEnd, Blocks::const_iterator blocksEnd) {
 			}
 			return false;
 		} else if (_p) {
+			MargyFmtSpec margyFmt;
+			if (const auto lidx = block->linkIndex()) {
+				if (const auto lnk = _t->linkByIndex(lidx)) {
+					margyFmt = ParseMargyUrl(lnk->url());
+				}
+			}
 			const auto drawGlyphs = [&](QPointF at) {
+				if (margyFmt.kind == 3) {
+					// MargyGram Button pill
+					const auto pillRect = QRectF(
+						x.toReal() - 4.0,
+						textTop - 1.0,
+						itemWidth.toReal() + 8.0,
+						textHeight + 2.0);
+					_p->save();
+					_p->setRenderHint(QPainter::Antialiasing, true);
+					_p->setPen(Qt::NoPen);
+					_p->setBrush(MargyButtonColor(margyFmt.value));
+					_p->drawRoundedRect(pillRect, 6.0, 6.0);
+					_p->restore();
+					shaped.draw(*_p, at, drawFrom, drawTill, _drawFont);
+					return;
+				}
+				if (margyFmt.kind == 5) {
+					// MargyGram Outline: stroke original color + fill inverted color
+					const auto seg = _t->_text.mid(
+						_localFrom + item.position + drawFrom,
+						drawTill - drawFrom);
+					const auto origColor = _p->pen().color();
+					const auto invColor = QColor(
+						255 - origColor.red(),
+						255 - origColor.green(),
+						255 - origColor.blue(),
+						origColor.alpha());
+					const auto px = _drawFont.pixelSize() > 0
+						? double(_drawFont.pixelSize())
+						: (_drawFont.pointSizeF() * 1.333);
+					const auto strokeW = std::max(1.5, px / 7.0);
+					QPainterPath path;
+					path.addText(at, _drawFont, seg);
+					_p->save();
+					_p->setRenderHint(QPainter::Antialiasing, true);
+					QPen strokePen(origColor, strokeW);
+					strokePen.setJoinStyle(Qt::RoundJoin);
+					_p->setPen(strokePen);
+					_p->setBrush(Qt::NoBrush);
+					_p->drawPath(path);
+					_p->setPen(Qt::NoPen);
+					_p->setBrush(invColor);
+					_p->drawPath(path);
+					_p->restore();
+					return;
+				}
 				shaped.draw(*_p, at, drawFrom, drawTill, _drawFont);
 			};
 
@@ -2098,8 +2215,17 @@ void Renderer::restoreAfterElided() {
 void Renderer::applyBlockProperties(
 		not_null<const AbstractBlock*> block) {
 	const auto flags = block->flags();
+	MargyFmtSpec margyFmt;
+	if (const auto index = block->linkIndex()) {
+		if (const auto lnk = _t->linkByIndex(index)) {
+			margyFmt = ParseMargyUrl(lnk->url());
+		}
+	}
 	const auto usedFont = [&] {
 		if (const auto index = block->linkIndex()) {
+			if (margyFmt.kind >= 0) {
+				return _t->_st->font;
+			}
 			const auto underline = _t->_st->linkUnderline;
 			const auto underlined = (underline == st::kLinkUnderlineNever)
 				? false
@@ -2112,12 +2238,20 @@ void Renderer::applyBlockProperties(
 		return _t->_st->font;
 	}();
 	const auto newFont = WithFlags(usedFont, block->flags());
-	if (_f != newFont) {
+	if (_f != newFont || margyFmt.kind == 0) {
 		_f = newFont;
 		const auto use = (_f->family() == _t->_st->font->family())
 			? WithFlags(_t->_st->font, flags, _f->flags())
 			: _f;
 		_drawFont = use->f;
+		if (margyFmt.kind == 0) {
+			const auto v = std::clamp(margyFmt.value, 0, 13);
+			const auto scale = 0.6 + 1.4 * v / 13.0;
+			const auto basePx = _drawFont.pixelSize() > 0
+				? double(_drawFont.pixelSize())
+				: (_drawFont.pointSizeF() * 1.333);
+			_drawFont.setPixelSize(std::clamp(int(std::round(basePx * scale)), 8, 36));
+		}
 	}
 	if (_p) {
 		const auto flags = block->flags();
@@ -2159,6 +2293,31 @@ void Renderer::applyBlockProperties(
 		} else if (isMono) {
 			_currentPen = &_palette->monoFg->p;
 			_currentPenSelected = &_palette->selectMonoFg->p;
+		} else if (margyFmt.kind >= 0) {
+			if (margyFmt.kind == 1) {
+				// MargyGram Dim
+				auto c = _originalPen.color();
+				const auto keep = std::max(0.2, 0.75 - 0.04 * std::clamp(margyFmt.value, 0, 13));
+				c.setAlpha(std::clamp(int(std::round(c.alpha() * keep)), 25, 255));
+				_quoteLinkPenOverride = QPen(c);
+				_currentPen = &_quoteLinkPenOverride;
+				_currentPenSelected = &_quoteLinkPenOverride;
+			} else if (margyFmt.kind == 2) {
+				// MargyGram Rainbow
+				PokeMargyRainbowRepaint();
+				const auto hue = std::fmod(double(QDateTime::currentMSecsSinceEpoch()), 4200.0) / 4200.0;
+				_quoteLinkPenOverride = QPen(QColor::fromHsvF(hue, 0.85, 0.95));
+				_currentPen = &_quoteLinkPenOverride;
+				_currentPenSelected = &_quoteLinkPenOverride;
+			} else if (margyFmt.kind == 3) {
+				// MargyGram Button: white text on colored pill
+				_quoteLinkPenOverride = QPen(Qt::white);
+				_currentPen = &_quoteLinkPenOverride;
+				_currentPenSelected = &_quoteLinkPenOverride;
+			} else {
+				_currentPen = &_originalPen;
+				_currentPenSelected = &_originalPenSelected;
+			}
 		} else if (block->linkIndex()) {
 			if (_quote && _quote->blockquote && _quoteBlockquoteCache) {
 				_quoteLinkPenOverride = QPen(_quoteBlockquoteCache->icon);
@@ -2218,7 +2377,11 @@ ClickHandlerPtr Renderer::lookupLink(const AbstractBlock *block) const {
 		}
 		return customEmoji->link;
 	}
-	return _t->linkByIndex(block->linkIndex());
+	const auto link = _t->linkByIndex(block->linkIndex());
+	if (link && link->url().startsWith(u"margyfmt://"_q)) {
+		return nullptr;
+	}
+	return link;
 }
 
 } // namespace Ui::Text
